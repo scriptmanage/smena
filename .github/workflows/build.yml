@@ -1,0 +1,97 @@
+name: Build Smena
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze code
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build iOS release (unsigned)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -qry Smena-v1.0.0-unsigned.ipa Payload
+          echo "=== IPA Contents ==="
+          unzip -l Smena-v1.0.0-unsigned.ipa | grep -E "Payload/Runner\.app/(Info\.plist|Runner)$"
+          ls -lh Smena-v1.0.0-unsigned.ipa
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smena-ios-ipa
+          path: build/ios/ipa/Smena-v1.0.0-unsigned.ipa
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze code
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build Android release APK
+        run: flutter build apk --release
+
+      - name: Rename and verify APK
+        run: |
+          mkdir -p build/android-release
+          cp build/app/outputs/flutter-apk/app-release.apk build/android-release/Smena-v1.0.0.apk
+          ls -lh build/android-release/Smena-v1.0.0.apk
+          unzip -l build/android-release/Smena-v1.0.0.apk | grep -E "(AndroidManifest\.xml|classes\.dex|lib/arm64-v8a/libapp\.so)"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smena-android-apk
+          path: build/android-release/Smena-v1.0.0.apk
+          if-no-files-found: error
