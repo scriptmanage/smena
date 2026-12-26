@@ -1,0 +1,22 @@
+[Unit]
+Description=Smena Sync Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/smena-sync
+EnvironmentFile=/opt/smena-sync/.env
+ExecStart=/usr/bin/python3 /opt/smena-sync/smena_server.py
+Restart=always
+RestartSec=3
+MemoryMax=64M
+CPUQuota=25%
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/smena-sync/data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

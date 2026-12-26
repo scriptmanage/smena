@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +11,8 @@ import 'screens/settings/display_settings_sheet.dart';
 import 'screens/settings/settings_screen.dart';
 import 'screens/share/share_screen.dart';
 import 'screens/templates/templates_screen.dart';
+import 'services/server_sync_service.dart';
+import 'services/widget_sync_service.dart';
 import 'state/smena_store.dart';
 import 'theme/smena_theme.dart';
 import 'widgets/floating_nav_bar.dart';
@@ -22,34 +26,121 @@ class SmenaApp extends StatefulWidget {
   State<SmenaApp> createState() => _SmenaAppState();
 }
 
-class _SmenaAppState extends State<SmenaApp> {
+class _SmenaAppState extends State<SmenaApp> with WidgetsBindingObserver {
   SmenaStore? _ownedStore;
+  Timer? _widgetDebounce;
+  Timer? _autoSyncDebounce;
+  bool _syncInFlight = false;
 
   SmenaStore get _effectiveStore => widget.store ?? _ownedStore!;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.store == null) {
       _ownedStore = SmenaStore()..init();
     }
+    _attachStoreListener(_effectiveStore);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(WidgetSyncService.pushToNativeWidgets(_effectiveStore));
+    });
   }
 
   @override
   void didUpdateWidget(covariant SmenaApp oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != widget.store) {
+      final prevStore = oldWidget.store ?? _ownedStore;
+      if (prevStore != null && prevStore.onDataChanged == _handleDataChanged) {
+        prevStore.onDataChanged = null;
+      }
+
       if (widget.store == null && _ownedStore == null) {
         _ownedStore = SmenaStore()..init();
       } else if (widget.store != null && _ownedStore != null) {
         _ownedStore!.dispose();
         _ownedStore = null;
       }
+
+      _attachStoreListener(_effectiveStore);
+      unawaited(WidgetSyncService.pushToNativeWidgets(_effectiveStore));
+    }
+  }
+
+  void _attachStoreListener(SmenaStore store) {
+    store.onDataChanged = _handleDataChanged;
+  }
+
+  void _handleDataChanged() {
+    if (!mounted) return;
+    _widgetDebounce?.cancel();
+    _widgetDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) return;
+      unawaited(WidgetSyncService.pushToNativeWidgets(_effectiveStore));
+    });
+
+    final settings = _effectiveStore.settings;
+    if (settings.autoSyncEnabled && settings.isSyncConfigured) {
+      _autoSyncDebounce?.cancel();
+      _autoSyncDebounce = Timer(const Duration(seconds: 3), () {
+        if (!mounted) return;
+        unawaited(_silentPush());
+      });
+    }
+  }
+
+  Future<void> _silentPush() async {
+    if (_syncInFlight) return;
+    final store = _effectiveStore;
+    if (!store.settings.autoSyncEnabled || !store.settings.isSyncConfigured) {
+      return;
+    }
+    _syncInFlight = true;
+    try {
+      await ServerSyncService.pushToServer(store);
+    } catch (e) {
+      debugPrint('Auto-sync push error: $e');
+    } finally {
+      _syncInFlight = false;
+    }
+  }
+
+  Future<void> _silentSyncNow() async {
+    if (_syncInFlight) return;
+    final store = _effectiveStore;
+    if (!store.settings.autoSyncEnabled || !store.settings.isSyncConfigured) {
+      return;
+    }
+    _syncInFlight = true;
+    try {
+      await ServerSyncService.syncNow(store);
+    } catch (e) {
+      debugPrint('Auto-sync resume error: $e');
+    } finally {
+      _syncInFlight = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(WidgetSyncService.pushToNativeWidgets(_effectiveStore));
+      unawaited(_silentSyncNow());
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _widgetDebounce?.cancel();
+    _autoSyncDebounce?.cancel();
+    final currentStore = widget.store ?? _ownedStore;
+    if (currentStore != null &&
+        currentStore.onDataChanged == _handleDataChanged) {
+      currentStore.onDataChanged = null;
+    }
     _ownedStore?.dispose();
     super.dispose();
   }

@@ -44,6 +44,15 @@ class AppSettings {
     this.alarmsEnabled = false,
     this.defaultAlarmMinutes = 60,
     this.calendarViewMode = CalendarViewMode.month,
+    this.serverUrl = '',
+    this.serverApiKey = '',
+    this.syncWorkspaceId = '',
+    this.syncWorkspaceSecret = '',
+    this.autoSyncEnabled = false,
+    this.lastSyncedAt,
+    this.lastSyncedVersion = 0,
+    this.widgetShowSharedSchedules = true,
+    this.widgetBackgroundOpacity = 0.92,
   });
 
   final AppThemeMode themeMode;
@@ -62,6 +71,20 @@ class AppSettings {
   final bool alarmsEnabled;
   final int defaultAlarmMinutes;
   final CalendarViewMode calendarViewMode;
+  final String serverUrl;
+  final String serverApiKey;
+  final String syncWorkspaceId;
+  final String syncWorkspaceSecret;
+  final bool autoSyncEnabled;
+  final String? lastSyncedAt;
+  final int lastSyncedVersion;
+  final bool widgetShowSharedSchedules;
+  final double widgetBackgroundOpacity;
+
+  bool get isSyncConfigured =>
+      serverUrl.trim().isNotEmpty &&
+      syncWorkspaceId.trim().isNotEmpty &&
+      syncWorkspaceSecret.trim().isNotEmpty;
 
   AppSettings copyWith({
     AppThemeMode? themeMode,
@@ -78,6 +101,16 @@ class AppSettings {
     bool? alarmsEnabled,
     int? defaultAlarmMinutes,
     CalendarViewMode? calendarViewMode,
+    String? serverUrl,
+    String? serverApiKey,
+    String? syncWorkspaceId,
+    String? syncWorkspaceSecret,
+    bool? autoSyncEnabled,
+    String? lastSyncedAt,
+    bool clearLastSyncedAt = false,
+    int? lastSyncedVersion,
+    bool? widgetShowSharedSchedules,
+    double? widgetBackgroundOpacity,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -95,6 +128,17 @@ class AppSettings {
       alarmsEnabled: alarmsEnabled ?? this.alarmsEnabled,
       defaultAlarmMinutes: defaultAlarmMinutes ?? this.defaultAlarmMinutes,
       calendarViewMode: calendarViewMode ?? this.calendarViewMode,
+      serverUrl: serverUrl ?? this.serverUrl,
+      serverApiKey: serverApiKey ?? this.serverApiKey,
+      syncWorkspaceId: syncWorkspaceId ?? this.syncWorkspaceId,
+      syncWorkspaceSecret: syncWorkspaceSecret ?? this.syncWorkspaceSecret,
+      autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
+      lastSyncedAt: clearLastSyncedAt ? null : (lastSyncedAt ?? this.lastSyncedAt),
+      lastSyncedVersion: lastSyncedVersion ?? this.lastSyncedVersion,
+      widgetShowSharedSchedules:
+          widgetShowSharedSchedules ?? this.widgetShowSharedSchedules,
+      widgetBackgroundOpacity:
+          widgetBackgroundOpacity ?? this.widgetBackgroundOpacity,
     );
   }
 
@@ -113,6 +157,15 @@ class AppSettings {
     'alarmsEnabled': alarmsEnabled,
     'defaultAlarmMinutes': defaultAlarmMinutes,
     'calendarViewMode': calendarViewMode.name,
+    'serverUrl': serverUrl,
+    'serverApiKey': serverApiKey,
+    'syncWorkspaceId': syncWorkspaceId,
+    'syncWorkspaceSecret': syncWorkspaceSecret,
+    'autoSyncEnabled': autoSyncEnabled,
+    'lastSyncedAt': lastSyncedAt,
+    'lastSyncedVersion': lastSyncedVersion,
+    'widgetShowSharedSchedules': widgetShowSharedSchedules,
+    'widgetBackgroundOpacity': widgetBackgroundOpacity,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -121,6 +174,9 @@ class AppSettings {
         ? countriesRaw.whereType<String>().toList()
         : const ['RU'];
     final firstDay = (json['firstDayOfWeek'] as num?)?.toInt() ?? DateTime.monday;
+    final rawLastSynced = (json['lastSyncedAt'] as String?)?.trim();
+    final rawVersion = (json['lastSyncedVersion'] as num?)?.toInt() ?? 0;
+    final rawOpacity = (json['widgetBackgroundOpacity'] as num?)?.toDouble() ?? 0.92;
     return AppSettings(
       themeMode: AppThemeMode.fromString(json['themeMode'] as String?),
       localeCode: (json['localeCode'] as String?) == 'en' ? 'en' : 'ru',
@@ -138,6 +194,17 @@ class AppSettings {
       alarmsEnabled: (json['alarmsEnabled'] as bool?) ?? false,
       defaultAlarmMinutes: (json['defaultAlarmMinutes'] as num?)?.toInt() ?? 60,
       calendarViewMode: CalendarViewMode.fromString(json['calendarViewMode'] as String?),
+      serverUrl: (json['serverUrl'] as String?) ?? '',
+      serverApiKey: (json['serverApiKey'] as String?) ?? '',
+      syncWorkspaceId: (json['syncWorkspaceId'] as String?) ?? '',
+      syncWorkspaceSecret: (json['syncWorkspaceSecret'] as String?) ?? '',
+      autoSyncEnabled: (json['autoSyncEnabled'] as bool?) ?? false,
+      lastSyncedAt: (rawLastSynced != null && rawLastSynced.isNotEmpty)
+          ? rawLastSynced
+          : null,
+      lastSyncedVersion: rawVersion < 0 ? 0 : rawVersion,
+      widgetShowSharedSchedules: (json['widgetShowSharedSchedules'] as bool?) ?? true,
+      widgetBackgroundOpacity: rawOpacity.clamp(0.0, 1.0),
     );
   }
 }

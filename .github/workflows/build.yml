@@ -30,24 +30,40 @@ jobs:
       - name: Run tests
         run: flutter test
 
+      - name: Add SmenaWidgets extension target
+        run: |
+          ruby -c ios/scripts/add_widget_target.rb
+          ruby ios/scripts/add_widget_target.rb
+
       - name: Build iOS release (unsigned)
         run: flutter build ios --release --no-codesign
 
-      - name: Package unsigned IPA
+      - name: Package and verify unsigned IPA
         run: |
+          set -euo pipefail
           mkdir -p build/ios/ipa/Payload
           cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
           cd build/ios/ipa
-          zip -qry Smena-v1.0.0-unsigned.ipa Payload
-          echo "=== IPA Contents ==="
-          unzip -l Smena-v1.0.0-unsigned.ipa | grep -E "Payload/Runner\.app/(Info\.plist|Runner)$"
-          ls -lh Smena-v1.0.0-unsigned.ipa
+          zip -qry Smena-v1.1.0-unsigned.ipa Payload
+          echo "=== IPA Contents Check ==="
+          LIST=$(unzip -l Smena-v1.1.0-unsigned.ipa)
+          echo "$LIST" | grep -E "Payload/Runner\.app/(Info\.plist|Runner|PlugIns/SmenaWidgets\.appex/SmenaWidgets)$"
+          for REQUIRED in \
+            "Payload/Runner.app/Info.plist" \
+            "Payload/Runner.app/Runner" \
+            "Payload/Runner.app/PlugIns/SmenaWidgets.appex/SmenaWidgets"; do
+            if ! echo "$LIST" | grep -qE " ${REQUIRED}\$"; then
+              echo "ERROR: Missing required IPA entry: ${REQUIRED}"
+              exit 1
+            fi
+          done
+          ls -lh Smena-v1.1.0-unsigned.ipa
 
       - name: Upload iOS IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: smena-ios-ipa
-          path: build/ios/ipa/Smena-v1.0.0-unsigned.ipa
+          path: build/ios/ipa/Smena-v1.1.0-unsigned.ipa
           if-no-files-found: error
 
   build-android:
@@ -70,6 +86,9 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Python syntax check (sync server & schedule generator)
+        run: python3 -m py_compile server/smena_server.py templates/generate_schedule.py
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -84,14 +103,15 @@ jobs:
 
       - name: Rename and verify APK
         run: |
+          set -euo pipefail
           mkdir -p build/android-release
-          cp build/app/outputs/flutter-apk/app-release.apk build/android-release/Smena-v1.0.0.apk
-          ls -lh build/android-release/Smena-v1.0.0.apk
-          unzip -l build/android-release/Smena-v1.0.0.apk | grep -E "(AndroidManifest\.xml|classes\.dex|lib/arm64-v8a/libapp\.so)"
+          cp build/app/outputs/flutter-apk/app-release.apk build/android-release/Smena-v1.1.0.apk
+          ls -lh build/android-release/Smena-v1.1.0.apk
+          unzip -l build/android-release/Smena-v1.1.0.apk | grep -E "(AndroidManifest\.xml|classes\.dex|lib/arm64-v8a/libapp\.so|res/.*widget)" | head -n 40
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: smena-android-apk
-          path: build/android-release/Smena-v1.0.0.apk
+          path: build/android-release/Smena-v1.1.0.apk
           if-no-files-found: error

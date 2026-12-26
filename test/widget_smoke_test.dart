@@ -212,6 +212,124 @@ void main() {
         }
       }
 
+      // --- v1.1.0 Sheets: ServerSyncSheet, WidgetSettingsSheet, ScheduleImportSheet ---
+      final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+      Future<void> popAllModals() async {
+        while (nav.canPop()) {
+          nav.pop();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+      }
+
+      // 1. ServerSyncSheet
+      final serverRow = find.text('Свой сервер');
+      expect(serverRow, findsOneWidget);
+      await tester.ensureVisible(serverRow);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(serverRow);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Проверить'), findsOneWidget);
+      await popAllModals();
+
+      // 2. WidgetSettingsSheet (tap > chevron + toggle shared schedules switch)
+      final widgetsRow = find.text('Виджеты на рабочий стол');
+      expect(widgetsRow, findsOneWidget);
+      await tester.ensureVisible(widgetsRow);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(widgetsRow);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final sheetScroll = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      );
+      final nextWeekIcon = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byIcon(Icons.chevron_right_rounded),
+      );
+      if (nextWeekIcon.evaluate().isNotEmpty) {
+        await tester.tap(nextWeekIcon.first, warnIfMissed: false);
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      final widgetSwitch = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Switch),
+      );
+      if (widgetSwitch.evaluate().isNotEmpty) {
+        if (sheetScroll.evaluate().isNotEmpty) {
+          await tester.scrollUntilVisible(
+            widgetSwitch.first,
+            120,
+            scrollable: sheetScroll.first,
+          );
+        }
+        await tester.tap(widgetSwitch.first, warnIfMissed: false);
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      await popAllModals();
+
+      // 3. ScheduleImportSheet (paste JSON snippet, tap Проверить, verify preview)
+      final importRow = find.text('Импорт графика (1–3 года / AI)');
+      expect(importRow, findsOneWidget);
+      await tester.ensureVisible(importRow);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(importRow);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final importScroll = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      );
+      final editorToggle = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byIcon(Icons.edit_note_rounded),
+      );
+      if (editorToggle.evaluate().isNotEmpty) {
+        await tester.tap(editorToggle.first, warnIfMissed: false);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      final editor = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(TextField),
+      );
+      expect(editor, findsOneWidget);
+      await tester.enterText(
+        editor.first,
+        '{"format":"smena-schedule-v1","days":{"2027-01-01":"День","2027-01-02":"Ночь"}}',
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      final validateBtn = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Проверить'),
+      );
+      expect(validateBtn, findsOneWidget);
+      if (importScroll.evaluate().isNotEmpty) {
+        await tester.scrollUntilVisible(
+          validateBtn.first,
+          120,
+          scrollable: importScroll.first,
+        );
+      }
+      await tester.tap(validateBtn.first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final importBtn = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Импортировать график'),
+      );
+      if (importScroll.evaluate().isNotEmpty && importBtn.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          importBtn,
+          150,
+          scrollable: importScroll.first,
+        );
+      }
+      expect(importBtn, findsOneWidget);
+      await popAllModals();
+
       // Ensure no framework/layout/overflow exceptions occurred.
       expect(tester.takeException(), isNull);
     });

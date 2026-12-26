@@ -17,7 +17,10 @@ import 'about_smena_sheet.dart';
 import 'alarm_settings_sheet.dart';
 import 'display_settings_sheet.dart';
 import 'holidays_settings_sheet.dart';
+import 'schedule_import_sheet.dart';
+import 'server_sync_sheet.dart';
 import 'settings_banner.dart';
+import 'widget_settings_sheet.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, this.onOpenRotations});
@@ -339,6 +342,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     AppThemeMode.light => l10n.themeLight,
   };
 
+  String _syncSummary(AppSettings settings, SmenaL10n l10n) {
+    if (!settings.isSyncConfigured) {
+      return l10n.isRu ? 'Не настроен' : 'Not configured';
+    }
+    final uri = Uri.tryParse(settings.serverUrl);
+    final host = (uri != null && uri.host.isNotEmpty)
+        ? (uri.hasPort ? '${uri.host}:${uri.port}' : uri.host)
+        : settings.serverUrl;
+    if (settings.lastSyncedVersion > 0) {
+      return '$host • v${settings.lastSyncedVersion}';
+    }
+    return host;
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = context.watch<SmenaStore>();
@@ -392,6 +409,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       },
                     ),
                     const SizedBox(height: 24),
+
+                    // 0. Server, Sync, Bulk Import & Widgets
+                    _SectionHeader(
+                      title: l10n.isRu
+                          ? 'Сервер и синхронизация'
+                          : 'Server & Sync',
+                      colors: colors,
+                    ),
+                    _SettingsGroupCard(
+                      colors: colors,
+                      children: [
+                        _SettingsRow(
+                          title: l10n.isRu ? 'Свой сервер' : 'Self-hosted server',
+                          subtitle: _syncSummary(settings, l10n),
+                          leadingIcon: Icons.cloud_sync_rounded,
+                          leadingColor: colors.accentBlue,
+                          onTap: () {
+                            _haptic(store);
+                            showServerSyncSheet(context);
+                          },
+                        ),
+                        _RowDivider(colors: colors),
+                        _SettingsRow(
+                          title: l10n.isRu
+                              ? 'Импорт графика (1–3 года / AI)'
+                              : 'Bulk schedule import (AI)',
+                          leadingIcon: Icons.auto_awesome_rounded,
+                          leadingColor: colors.shiftVacationAmber,
+                          onTap: () {
+                            _haptic(store);
+                            showScheduleImportSheet(context);
+                          },
+                        ),
+                        _RowDivider(colors: colors),
+                        _SettingsRow(
+                          title: l10n.isRu
+                              ? 'Виджеты на рабочий стол'
+                              : 'Home screen widgets',
+                          leadingIcon: Icons.widgets_rounded,
+                          leadingColor: const Color(0xFF00BCD4),
+                          onTap: () {
+                            _haptic(store);
+                            showWidgetSettingsSheet(context);
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 22),
 
                     // 1. Backup section
                     _SectionHeader(
@@ -811,6 +876,7 @@ class _RowDivider extends StatelessWidget {
 class _SettingsRow extends StatelessWidget {
   const _SettingsRow({
     required this.title,
+    this.subtitle,
     this.trailingValue,
     this.leadingIcon,
     this.leadingColor,
@@ -820,6 +886,7 @@ class _SettingsRow extends StatelessWidget {
   });
 
   final String title;
+  final String? subtitle;
   final String? trailingValue;
   final IconData? leadingIcon;
   final Color? leadingColor;
@@ -854,14 +921,33 @@ class _SettingsRow extends StatelessWidget {
               const SizedBox(width: 12),
             ],
             Expanded(
-              child: Text(
-                title,
-                style: TextStyle(
-                  fontFamily: smenaFontFamily,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w400,
-                  color: titleColor ?? colors.textPrimary,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontFamily: smenaFontFamily,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w400,
+                      color: titleColor ?? colors.textPrimary,
+                    ),
+                  ),
+                  if (subtitle != null && subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: smenaFontFamily,
+                        fontSize: 12.5,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (trailingValue != null) ...[

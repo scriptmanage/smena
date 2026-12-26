@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../data/default_seed.dart';
 import '../l10n/smena_l10n.dart';
 import '../models/models.dart';
+import '../services/schedule_import_service.dart';
 import '../services/storage_service.dart';
 
 enum PaintBrushType { template, eraser, rotation }
@@ -207,10 +208,34 @@ class SmenaStore extends ChangeNotifier {
 
   static const int schemaVersion = 1;
   static const int maxUndoHistory = 50;
+  static const List<int> _paletteValues = [
+    0xFFFF5C72,
+    0xFF6C8CFF,
+    0xFFF4AF37,
+    0xFF3E7BFA,
+    0xFF34C759,
+    0xFF30D5C8,
+    0xFFAF52DE,
+    0xFFFF9F0A,
+    0xFFFF375F,
+    0xFF5AC8FA,
+    0xFFA2845E,
+    0xFFFFD60A,
+    0xFFBF5AF2,
+    0xFF64D2FF,
+    0xFF32ADE6,
+    0xFF8E8E93,
+  ];
 
   final StorageService _storage;
   final bool _seedDemo;
   final Uuid _uuid = const Uuid();
+
+  /// Optional listener invoked whenever persisted store data mutates.
+  /// Pure UI state changes (selected date, paint mode) and [updateSyncMetadata]
+  /// do NOT invoke this callback.
+  VoidCallback? onDataChanged;
+  bool _hasUnsyncedChanges = false;
 
   bool _isInitialized = false;
   List<Job> _jobs = [];
@@ -265,6 +290,7 @@ class SmenaStore extends ChangeNotifier {
   bool get isPaintMode => _isPaintMode;
   PaintBrush? get selectedBrush => _selectedBrush;
   bool get paintReplaceMode => _paintReplaceMode;
+  bool get hasUnsyncedChanges => _hasUnsyncedChanges;
 
   void _applyInitialState(InitialAppState state) {
     _jobs = List<Job>.from(state.jobs);
@@ -310,11 +336,31 @@ class SmenaStore extends ChangeNotifier {
     }
   }
 
-  void _commitAndNotify({bool persist = true}) {
+  void _commitAndNotify({bool persist = true, bool triggerDataChanged = true}) {
+    if (triggerDataChanged) {
+      _hasUnsyncedChanges = true;
+    }
     notifyListeners();
     if (persist) {
       unawaited(_persist());
     }
+    if (triggerDataChanged) {
+      onDataChanged?.call();
+    }
+  }
+
+  /// Updates server sync metadata without firing [onDataChanged].
+  Future<void> updateSyncMetadata({
+    required int version,
+    required DateTime syncedAt,
+  }) async {
+    _settings = _settings.copyWith(
+      lastSyncedVersion: version,
+      lastSyncedAt: syncedAt.toUtc().toIso8601String(),
+    );
+    _hasUnsyncedChanges = false;
+    notifyListeners();
+    await _persist();
   }
 
   String _nextId(String prefix) => '${prefix}_${_uuid.v4()}';
@@ -1169,6 +1215,7 @@ class SmenaStore extends ChangeNotifier {
     Map<String, dynamic> json, {
     bool persist = true,
     bool clearUndo = false,
+    bool notifyDataChanged = true,
   }) {
     List<T> parseList<T>(
       String key,
@@ -1224,7 +1271,256 @@ class SmenaStore extends ChangeNotifier {
         : const PaintBrush.eraser();
 
     if (persist) {
-      _commitAndNotify();
+      _commitAndNotify(persist: true, triggerDataChanged: notifyDataChanged);
     }
+  }
+
+  ScheduleImportResult applyBulkScheduleImport(
+    ScheduleImportPreview preview, {
+    ImportConflictMode mode = ImportConflictMode.replaceRange,
+  }) {
+    if (preview.format == ScheduleImportFormat.fullBackup &&
+        preview.rawBackupJson != null) {
+      loadFromJson(
+        preview.rawBackupJson!,
+        persist: true,
+        clearUndo: true,
+        notifyDataChanged: true,
+      );
+      return ScheduleImportResult(
+        importedShifts: _shiftEntries.length,
+        importedSharedSchedules: _sharedSchedules.length,
+      );
+    }
+
+    _pushUndoSnapshot();
+    final now = DateTime.now().toUtc();
+    var createdJob = false;
+    var createdTemplates = 0;
+    var clearedShifts = 0;
+    var importedShifts = 0;
+    var importedSharedSchedules = 0;
+
+    Job ensureJob(String? rawName, {String? currency, double? hourlyRate}) {
+      final name = rawName?.trim() ?? '';
+      if (name.isEmpty) {
+        if (_jobs.isNotEmpty) return _jobs.first;
+        final fallback = Job(
+          id: _nextId('job'),
+          name: l10n.defaultJobName,
+          colorValue: _paletteValues[3],
+          currencyCode: currency ?? _settings.currencyCode,
+          defaultHourlyRate: hourlyRate ?? 0.0,
+          sortOrder: 0,
+        );
+        _jobs.add(fallback);
+        createdJob = true;
+        return fallback;
+      }
+
+      final lower = name.toLowerCase();
+      for (final j in _jobs) {
+        if (j.name.trim().toLowerCase() == lower) {
+          return j;
+        }
+      }
+
+      final job = Job(
+        id: _nextId('job'),
+        name: name,
+        colorValue: _paletteValues[_jobs.length % _paletteValues.length],
+        currencyCode: currency ?? _settings.currencyCode,
+        defaultHourlyRate: hourlyRate ?? 0.0,
+        sortOrder: _jobs.length,
+      );
+      _jobs.add(job);
+      _sortJobs();
+      createdJob = true;
+      return job;
+    }
+
+    final defaultJob = (preview.jobName != null && preview.jobName!.trim().isNotEmpty)
+        ? ensureJob(
+            preview.jobName,
+            currency: preview.jobCurrency,
+            hourlyRate: preview.jobHourlyRate,
+          )
+        : ensureJob(null);
+
+    final specByKey = <String, ImportedTemplateSpec>{};
+    for (final spec in preview.templates) {
+      specByKey[spec.name.trim().toLowerCase()] = spec;
+      specByKey[spec.shortLabel.trim().toLowerCase()] = spec;
+    }
+
+    ShiftTemplate? findTemplate(String key) {
+      final lower = key.trim().toLowerCase();
+      if (lower.isEmpty) return null;
+      for (final t in _templates) {
+        if (t.name.trim().toLowerCase() == lower ||
+            t.shortLabel.trim().toLowerCase() == lower) {
+          return t;
+        }
+      }
+      return null;
+    }
+
+    ShiftTemplate ensureTemplate(
+      String rawName, {
+      String? fallbackJobName,
+      int? fallbackColor,
+    }) {
+      final cleanName = rawName.trim().isNotEmpty ? rawName.trim() : 'Shift';
+      final existing = findTemplate(cleanName);
+      if (existing != null) return existing;
+
+      final spec = specByKey[cleanName.toLowerCase()];
+      final targetJobName = spec?.jobName ?? fallbackJobName;
+      final job = (targetJobName != null && targetJobName.trim().isNotEmpty)
+          ? ensureJob(targetJobName)
+          : defaultJob;
+      final color = spec?.colorValue ??
+          fallbackColor ??
+          _paletteValues[_templates.length % _paletteValues.length];
+
+      final tpl = ShiftTemplate(
+        id: _nextId('tpl'),
+        jobId: job.id,
+        name: spec?.name ?? cleanName,
+        shortLabel: spec?.shortLabel ?? cleanName,
+        colorValue: color,
+        iconKey: spec?.iconKey ?? 'sun',
+        isAllDay: spec?.isAllDay ?? false,
+        startMinutes: spec?.startMinutes ?? 540,
+        endMinutes: spec?.endMinutes ?? 1080,
+        unpaidBreakMinutes: spec?.unpaidBreakMinutes ?? 0,
+        payType: spec?.payType ?? PayType.hourly,
+        hourlyRate: spec?.hourlyRate,
+        fixedPay: spec?.fixedPay ?? 0.0,
+        overtimeMultiplier: spec?.overtimeMultiplier ?? 1.5,
+        bonusPerShift: spec?.bonusPerShift ?? 0.0,
+        notes: spec?.notes ?? '',
+        location: spec?.location ?? '',
+        sortOrder: _templates.length,
+      );
+      _templates.add(tpl);
+      _sortTemplates();
+      createdTemplates++;
+      return tpl;
+    }
+
+    // Ensure all declared templates exist
+    for (final spec in preview.templates) {
+      ensureTemplate(spec.name, fallbackJobName: spec.jobName, fallbackColor: spec.colorValue);
+    }
+
+    // Clear existing shifts according to conflict mode
+    final beforeCount = _shiftEntries.length;
+    switch (mode) {
+      case ImportConflictMode.replaceAll:
+        _shiftEntries = [];
+      case ImportConflictMode.replaceRange:
+        final start = preview.startKey;
+        final end = preview.endKey;
+        _shiftEntries.removeWhere((e) {
+          if (preview.clearDateKeys.contains(e.dateKey)) return true;
+          if (start != null &&
+              end != null &&
+              e.dateKey.compareTo(start) >= 0 &&
+              e.dateKey.compareTo(end) <= 0) {
+            return true;
+          }
+          return false;
+        });
+      case ImportConflictMode.merge:
+        if (preview.clearDateKeys.isNotEmpty) {
+          _shiftEntries.removeWhere(
+            (e) => preview.clearDateKeys.contains(e.dateKey),
+          );
+        }
+    }
+    clearedShifts = beforeCount - _shiftEntries.length;
+
+    // Duplicate check set for merge mode
+    final existingPairs = <String>{};
+    if (mode == ImportConflictMode.merge) {
+      for (final e in _shiftEntries) {
+        existingPairs.add('${e.dateKey}|${e.templateId}');
+      }
+    }
+
+    // Insert imported shifts
+    for (final spec in preview.shifts) {
+      if (!DateKeyUtils.isValidDateKey(spec.dateKey)) continue;
+      final tpl = ensureTemplate(
+        spec.templateName,
+        fallbackJobName: spec.jobName,
+        fallbackColor: spec.colorValue,
+      );
+      final pairKey = '${spec.dateKey}|${tpl.id}';
+      if (mode == ImportConflictMode.merge && existingPairs.contains(pairKey)) {
+        continue;
+      }
+      final jobId = (spec.jobName != null && spec.jobName!.trim().isNotEmpty)
+          ? ensureJob(spec.jobName).id
+          : tpl.jobId;
+      _shiftEntries.add(
+        ShiftEntry(
+          id: _nextId('sh'),
+          dateKey: spec.dateKey,
+          templateId: tpl.id,
+          jobId: jobId,
+          customStartMinutes: spec.customStartMinutes,
+          customEndMinutes: spec.customEndMinutes,
+          customUnpaidBreakMinutes: spec.customUnpaidBreakMinutes,
+          overtimeMinutes: spec.overtimeMinutes,
+          extraPay: spec.extraPay,
+          notes: spec.notes,
+          location: spec.location,
+          createdAt: now,
+        ),
+      );
+      existingPairs.add(pairKey);
+      importedShifts++;
+    }
+
+    // Replace/add shared schedules by ownerName (case-insensitive)
+    for (final sharedSpec in preview.sharedSchedules) {
+      final ownerLower = sharedSpec.ownerName.trim().toLowerCase();
+      final idx = _sharedSchedules.indexWhere(
+        (s) => s.ownerName.trim().toLowerCase() == ownerLower,
+      );
+      if (idx >= 0) {
+        _sharedSchedules[idx] = _sharedSchedules[idx].copyWith(
+          ownerName: sharedSpec.ownerName.trim(),
+          avatarColorValue: sharedSpec.avatarColorValue,
+          importedAt: now,
+          entries: sharedSpec.entries,
+        );
+      } else {
+        _sharedSchedules.add(
+          SharedSchedule(
+            id: _nextId('shr'),
+            ownerName: sharedSpec.ownerName.trim(),
+            avatarColorValue: sharedSpec.avatarColorValue,
+            isVisible: true,
+            importedAt: now,
+            entries: sharedSpec.entries,
+          ),
+        );
+      }
+      importedSharedSchedules++;
+    }
+
+    _rebuildEntryIndex();
+    _commitAndNotify();
+
+    return ScheduleImportResult(
+      createdTemplates: createdTemplates,
+      importedShifts: importedShifts,
+      importedSharedSchedules: importedSharedSchedules,
+      clearedShifts: clearedShifts,
+      createdJob: createdJob,
+    );
   }
 }

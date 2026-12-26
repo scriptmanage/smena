@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_week_label">Smena • Неделя</string>
+    <string name="widget_week_desc">Компактная неделя со сменами и общими графиками</string>
+    <string name="widget_small_label">Smena • Ближайшие</string>
+    <string name="widget_small_desc">Сегодня и ближайшие смены</string>
+    <string name="widget_month_label">Smena • Месяц</string>
+    <string name="widget_month_desc">Сетка месяца со сменами и переключением месяцев</string>
+</resources>

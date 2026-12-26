@@ -54,3 +54,10 @@ releases/*.zip
 *.aab
 *.ipa
 
+# Self-hosted sync server runtime state and secrets
+server/.env
+server/data/
+*.db
+*.db-wal
+*.db-shm
+
